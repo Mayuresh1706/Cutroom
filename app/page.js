@@ -6,7 +6,24 @@ const TABS = [
   { id: "clips", label: "01 · CLIP FINDER" },
   { id: "intro", label: "02 · COLD-OPEN BUILDER" },
   { id: "social", label: "03 · POSTS + DISTRIBUTION" },
+  { id: "history", label: "04 · HISTORY" },
 ];
+
+const HISTORY_KEY = "cutroom_history_v1";
+const MODE_NAMES = { clips: "Clips", intro: "Cold open", social: "Posts" };
+
+function loadHistory() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch { return []; }
+}
+function saveHistory(list) {
+  // keep newest 40; if the browser storage is full, drop oldest until it fits
+  let l = list.slice(0, 40);
+  while (l.length) {
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(l)); return l; }
+    catch { l = l.slice(0, l.length - 1); }
+  }
+  return l;
+}
 
 const TAB_COPY = {
   clips: {
@@ -70,6 +87,32 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState(null); // {kind:'ok'|'err', msg}
   const [result, setResult] = useState(null);
+  const [history, setHistory] = useState([]);
+
+  useEffect(() => { setHistory(loadHistory()); }, []);
+
+  function addToHistory(mode, data) {
+    const entry = {
+      id: Date.now(),
+      mode,
+      context: context.trim(),
+      snippet: transcript.trim().slice(0, 90),
+      date: new Date().toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+      data,
+    };
+    setHistory(saveHistory([entry, ...loadHistory()]));
+  }
+
+  function openEntry(e) { setResult({ mode: e.mode, data: e.data }); setTab("history"); }
+  function deleteEntry(id) {
+    const next = loadHistory().filter((e) => e.id !== id);
+    setHistory(saveHistory(next));
+  }
+  function clearHistory() {
+    if (confirm("Delete all saved history on this browser?")) {
+      localStorage.removeItem(HISTORY_KEY); setHistory([]); setResult(null);
+    }
+  }
 
   async function fetchTranscript() {
     setFetching(true);
@@ -104,6 +147,7 @@ export default function Home() {
       const d = await r.json();
       if (!r.ok) throw new Error(d.error);
       setResult({ mode: tab, data: d });
+      if (!d.error) addToHistory(tab, d);
     } catch (e) {
       setStatus({ kind: "err", msg: e.message });
     } finally {
@@ -111,7 +155,7 @@ export default function Home() {
     }
   }
 
-  const copy = TAB_COPY[tab];
+  const copy = tab === "history" ? null : TAB_COPY[tab];
 
   return (
     <div className="wrap">
@@ -152,6 +196,40 @@ export default function Home() {
         </nav>
       </section>
 
+      {tab === "history" && (
+        <section className="deck">
+          <label>Saved generations (stored in this browser)</label>
+          {history.length === 0 && (
+            <p className="hint">Nothing saved yet — every generation is saved here automatically from now on.</p>
+          )}
+          <div className="results" style={{ marginTop: 10 }}>
+            {history.map((e) => (
+              <article className="edl" key={e.id}>
+                <div className="edl-head">
+                  <span className="edl-rank">{MODE_NAMES[e.mode] || e.mode}</span>
+                  <span className="edl-meta">{e.date}</span>
+                </div>
+                <div className="edl-body">
+                  <div className="edl-title">{e.context || "Untitled episode"}</div>
+                  {e.snippet && <p className="quote">{e.snippet}…</p>}
+                  <div className="copybar">
+                    <button className="copy" onClick={() => openEntry(e)}>Open</button>
+                    <button className="copy" onClick={() => deleteEntry(e.id)}>Delete</button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+          {history.length > 0 && (
+            <>
+              <div className="spacer" />
+              <button className="btn btn-ghost" onClick={clearHistory}>Clear all history</button>
+            </>
+          )}
+        </section>
+      )}
+
+      {tab !== "history" && (
       <section className="deck">
         <label>YouTube link (optional — auto-fetches captions)</label>
         <div className="row">
@@ -203,6 +281,7 @@ export default function Home() {
           </p>
         )}
       </section>
+      )}
 
       {result && <Results mode={result.mode} data={result.data} />}
 
